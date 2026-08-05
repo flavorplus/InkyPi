@@ -14,11 +14,12 @@
 </div>
 
 <div class="form-group">
-    <label for="padImage" class="form-label">Scale to Fit:</label>
-    <div class="toggle-container">
-        <input id="padImage" name="padImage" type="checkbox" class="toggle-checkbox" value="true">
-        <label for="padImage" class="toggle-label"></label>
-    </div>
+    <label for="fitMode" class="form-label">Photo Fit:</label>
+    <select id="fitMode" name="fitMode" class="form-input">
+        <option value="cover">Fill Display</option>
+        <option value="contain">Scale to Fit</option>
+        <option value="auto" selected>Auto</option>
+    </select>
 </div>
 
 <div class="form-group">
@@ -35,18 +36,14 @@
 <script>
     document.addEventListener('DOMContentLoaded', () => {
         const albumUrl = document.getElementById('album_url');
-        const padImage = document.getElementById('padImage');
+        const fitMode = document.getElementById('fitMode');
         const backgroundColor = document.getElementById('backgroundColor');
 
-        if (loadPluginSettings) {
-            albumUrl.value = pluginSettings.album_url || '';
-            padImage.checked = pluginSettings.padImage === 'true';
-            backgroundColor.value = pluginSettings.backgroundColor || '#ffffff';
-        }
+        albumUrl.value = pluginSettings.album_url || '';
+        fitMode.value = pluginSettings.fitMode || 'auto';
+        backgroundColor.value = pluginSettings.backgroundColor || '#ffffff';
 
-        const backgroundOption = loadPluginSettings
-            ? pluginSettings.backgroundOption || 'blur'
-            : 'blur';
+        const backgroundOption = pluginSettings.backgroundOption || 'blur';
         const selectedBackground = document.querySelector(
             `input[name="backgroundOption"][value="${backgroundOption}"]`
         );

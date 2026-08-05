@@ -7,6 +7,7 @@ from PIL import Image
 
 import plugins.icloud_photos.icloud_photos as icloud_photos
 from utils.image_loader import AdaptiveImageLoader
+from utils.settings_migrations import migrate_plugin_settings
 
 
 LIVE_ALBUM_URL = "https://www.icloud.com/sharedalbum/#B2D5n8hH4GcYvKd"
@@ -70,13 +71,25 @@ class FakeProvider:
         self.stream_id = stream_id
         return dict(self.photos)
 
-    def load_photo(self, stream_id, guid, checksum, dimensions, resize):
+    def load_photo(
+        self,
+        stream_id,
+        guid,
+        checksum,
+        dimensions,
+        *,
+        fit_mode=None,
+        background_option="blur",
+        background_color=None,
+    ):
         self.load_call = {
             "stream_id": stream_id,
             "guid": guid,
             "checksum": checksum,
             "dimensions": dimensions,
-            "resize": resize,
+            "fit_mode": fit_mode,
+            "background_option": background_option,
+            "background_color": background_color,
         }
         if self.load_error:
             raise self.load_error
@@ -297,6 +310,59 @@ def test_get_photo_url_rejects_invalid_locations(data, error):
         provider.get_photo_url("B2DAlbum", "photo-1", "checksum-1")
 
 
+def test_load_photo_passes_fit_settings_to_adaptive_loader(monkeypatch):
+    class RecordingLoader:
+        def __init__(self):
+            self.call = None
+
+        def from_url(self, url, dimensions, **kwargs):
+            self.call = {"url": url, "dimensions": dimensions, **kwargs}
+            return Image.new("RGB", dimensions, "white")
+
+    loader = RecordingLoader()
+    provider = icloud_photos.ICloudSharedAlbumProvider(loader, session=object())
+    monkeypatch.setattr(
+        provider,
+        "get_photo_url",
+        lambda *args: "https://photos.example/photo.jpg",
+    )
+
+    image = provider.load_photo(
+        "B2DAlbum",
+        "photo-1",
+        "checksum-1",
+        (800, 480),
+        fit_mode="auto",
+        background_option="color",
+        background_color="#ff0000",
+    )
+
+    assert image.size == (800, 480)
+    assert loader.call == {
+        "url": "https://photos.example/photo.jpg",
+        "dimensions": (800, 480),
+        "timeout_ms": icloud_photos.IMAGE_TIMEOUT_MS,
+        "fit_mode": "auto",
+        "background_option": "color",
+        "background_color": "#ff0000",
+    }
+
+
+@pytest.mark.parametrize(
+    "settings,expected",
+    [
+        ({"padImage": "true"}, "contain"),
+        ({"padImage": "false"}, "cover"),
+        ({"fitMode": "auto", "padImage": "true"}, "auto"),
+    ],
+)
+def test_icloud_fit_settings_are_migrated(settings, expected):
+    migrated = migrate_plugin_settings("icloud_photos", settings)
+
+    assert migrated["fitMode"] == expected
+    assert "padImage" not in migrated
+
+
 def test_select_photo_reconciles_removed_and_replaced_photos(monkeypatch):
     settings = {
         icloud_photos.VIEWED_PHOTOS_KEY: {
@@ -341,7 +407,7 @@ def _plugin_without_base_initialization():
     return plugin
 
 
-def test_generate_image_uses_loader_resize_for_cover_mode(monkeypatch):
+def test_generate_image_uses_cover_mode_by_default(monkeypatch):
     monkeypatch.setattr(icloud_photos, "ICloudSharedAlbumProvider", FakeProvider)
     monkeypatch.setattr(icloud_photos.random, "choice", lambda values: values[0])
     FakeProvider.photos = {"photo-1": "checksum-1"}
@@ -357,28 +423,22 @@ def test_generate_image_uses_loader_resize_for_cover_mode(monkeypatch):
 
     assert image.size == (800, 480)
     assert FakeProvider.last_instance.load_call["dimensions"] == (800, 480)
-    assert FakeProvider.last_instance.load_call["resize"] is True
+    assert FakeProvider.last_instance.load_call["fit_mode"] == "cover"
+    assert FakeProvider.last_instance.load_call["background_option"] == "blur"
     assert settings[icloud_photos.VIEWED_PHOTOS_KEY] == {
         "photo-1": "checksum-1"
     }
 
 
-def test_generate_image_reverses_dimensions_and_applies_blur_padding(monkeypatch):
+def test_generate_image_reverses_dimensions_and_delegates_auto_fitting(monkeypatch):
     monkeypatch.setattr(icloud_photos, "ICloudSharedAlbumProvider", FakeProvider)
     monkeypatch.setattr(icloud_photos.random, "choice", lambda values: values[0])
     FakeProvider.photos = {"photo-1": "checksum-1"}
-    FakeProvider.image = Image.new("RGB", (1200, 800), "white")
+    FakeProvider.image = Image.new("RGB", (480, 800), "white")
     FakeProvider.load_error = None
-    padding_calls = []
-
-    def fake_pad_image_blur(image, dimensions):
-        padding_calls.append((image.size, dimensions))
-        return Image.new("RGB", dimensions, "gray")
-
-    monkeypatch.setattr(icloud_photos, "pad_image_blur", fake_pad_image_blur)
     settings = {
         "album_url": "https://www.icloud.com/sharedalbum/#B2DAlbum123",
-        "padImage": "true",
+        "fitMode": "auto",
         "backgroundOption": "blur",
     }
 
@@ -389,19 +449,19 @@ def test_generate_image_reverses_dimensions_and_applies_blur_padding(monkeypatch
 
     assert image.size == (480, 800)
     assert FakeProvider.last_instance.load_call["dimensions"] == (480, 800)
-    assert FakeProvider.last_instance.load_call["resize"] is False
-    assert padding_calls == [((1200, 800), (480, 800))]
+    assert FakeProvider.last_instance.load_call["fit_mode"] == "auto"
+    assert FakeProvider.last_instance.load_call["background_option"] == "blur"
 
 
-def test_generate_image_applies_solid_color_padding(monkeypatch):
+def test_generate_image_delegates_solid_color_fitting(monkeypatch):
     monkeypatch.setattr(icloud_photos, "ICloudSharedAlbumProvider", FakeProvider)
     monkeypatch.setattr(icloud_photos.random, "choice", lambda values: values[0])
     FakeProvider.photos = {"photo-1": "checksum-1"}
-    FakeProvider.image = Image.new("RGB", (100, 200), "black")
+    FakeProvider.image = Image.new("RGB", (800, 480), "black")
     FakeProvider.load_error = None
     settings = {
         "album_url": "https://www.icloud.com/sharedalbum/#B2DAlbum123",
-        "padImage": "true",
+        "fitMode": "contain",
         "backgroundOption": "color",
         "backgroundColor": "#ff0000",
     }
@@ -411,7 +471,9 @@ def test_generate_image_applies_solid_color_padding(monkeypatch):
     )
 
     assert image.size == (800, 480)
-    assert image.getpixel((0, 0)) == (255, 0, 0)
+    assert FakeProvider.last_instance.load_call["fit_mode"] == "contain"
+    assert FakeProvider.last_instance.load_call["background_option"] == "color"
+    assert FakeProvider.last_instance.load_call["background_color"] == "#ff0000"
 
 
 def test_generate_image_does_not_mark_failed_download_as_viewed(monkeypatch):
@@ -451,7 +513,7 @@ def test_live_shared_album_schema_and_image_download():
         guid,
         checksum,
         dimensions=(800, 480),
-        resize=True,
+        fit_mode="cover",
     )
     try:
         assert image.size == (800, 480)

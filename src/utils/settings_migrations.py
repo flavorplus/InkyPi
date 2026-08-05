@@ -1,5 +1,10 @@
 IMAGE_FIT_MODES = {"cover", "contain", "auto"}
-IMAGE_FIT_PLUGINS = {"image_album", "image_folder", "image_upload"}
+IMAGE_FIT_PLUGINS = {
+    "icloud_photos",
+    "image_album",
+    "image_folder",
+    "image_upload",
+}
 
 
 def _migrate_image_fit(settings):

@@ -5,11 +5,10 @@ import re
 from urllib.parse import urlparse
 
 import requests
-from PIL import Image, ImageColor, ImageOps
+from PIL import Image
 
 from plugins.base_plugin.base_plugin import BasePlugin
 from utils.http_client import get_http_session
-from utils.image_utils import pad_image_blur
 
 logger = logging.getLogger(__name__)
 
@@ -187,14 +186,19 @@ class ICloudSharedAlbumProvider:
         guid: str,
         checksum: str,
         dimensions: tuple[int, int],
-        resize: bool,
+        *,
+        fit_mode: str | None = None,
+        background_option: str = "blur",
+        background_color: str | None = None,
     ) -> Image.Image:
         photo_url = self.get_photo_url(stream_id, guid, checksum)
         image = self.image_loader.from_url(
             photo_url,
             dimensions,
             timeout_ms=IMAGE_TIMEOUT_MS,
-            resize=resize,
+            fit_mode=fit_mode,
+            background_option=background_option,
+            background_color=background_color,
         )
         if image is None:
             raise RuntimeError("The selected iCloud photo could not be downloaded or decoded.")
@@ -243,7 +247,7 @@ class ICloudPhotos(BasePlugin):
 
         stream_id = get_stream_id(album_url)
         dimensions = self._display_dimensions(device_config)
-        use_padding = settings.get("padImage") == "true"
+        fit_mode = settings.get("fitMode", "cover")
         background_option = settings.get("backgroundOption", "blur")
 
         provider = ICloudSharedAlbumProvider(self.image_loader)
@@ -261,25 +265,10 @@ class ICloudPhotos(BasePlugin):
             guid,
             checksum,
             dimensions,
-            resize=not use_padding,
+            fit_mode=fit_mode,
+            background_option=background_option,
+            background_color=settings.get("backgroundColor"),
         )
-
-        if use_padding:
-            if background_option == "blur":
-                image = pad_image_blur(image, dimensions)
-            else:
-                if image.mode not in ("RGB", "L"):
-                    image = image.convert("RGB")
-                background_color = ImageColor.getcolor(
-                    settings.get("backgroundColor") or "#ffffff",
-                    image.mode,
-                )
-                image = ImageOps.pad(
-                    image,
-                    dimensions,
-                    color=background_color,
-                    method=Image.Resampling.LANCZOS,
-                )
 
         # Persist selection state only after the image has loaded and rendered successfully.
         viewed[guid] = checksum
